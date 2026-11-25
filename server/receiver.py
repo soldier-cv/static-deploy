@@ -5,6 +5,7 @@ static-deploy 接收与元数据管理服务。
 """
 
 import base64
+import datetime
 import http.server
 import io
 import json
@@ -1781,10 +1782,32 @@ class DeployHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/mcp":
             self._handle_mcp()
             return
+        if parsed.path == "/api/skills-refresh":
+            self._handle_skills_refresh()
+            return
         if parsed.path != "/api/deploy":
             self._send_json(404, {"error": "Not Found"})
             return
         self._handle_deploy()
+
+    def _handle_skills_refresh(self):
+        """技能镜像刷新标记（2026-11-25，替代 SSH 手动跑 deploy_mirror.sh）。
+
+        只写一个标记文件，真正的 git pull/sync_index/rsync 由宿主 systemd
+        user 单元 skills-refresh.path（DirectoryNotEmpty 监听）触发
+        deploy_refresh.sh 完成。内网免鉴权：标记无副作用，重复 POST 幂等。
+        """
+        marker_dir = os.path.join(DATA_DIR, "skills-refresh.d")
+        try:
+            os.makedirs(marker_dir, exist_ok=True)
+            marker = os.path.join(
+                marker_dir, "refresh-%s.trigger" % datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            )
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write("POST /api/skills-refresh from %s\n" % (self.client_address[0] if self.client_address else "unknown"))
+            self._send_json(200, {"success": True, "triggered": True, "marker": os.path.basename(marker)})
+        except Exception as e:
+            self._send_json(500, {"success": False, "error": "写刷新标记失败: %s" % e})
 
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
