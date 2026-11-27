@@ -51,6 +51,8 @@ services:
     environment:
       - DATA_DIR=/data
       - API_TOKEN=${API_TOKEN:-}
+      - KEEP_PER_TITLE=${KEEP_PER_TITLE:-3}
+      - KEEP_SNAPSHOTS=${KEEP_SNAPSHOTS:-3}
       - PORT=8089
       - PYTHONUNBUFFERED=1
       - TZ=Asia/Shanghai

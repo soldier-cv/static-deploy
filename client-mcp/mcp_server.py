@@ -21,7 +21,22 @@ API_TOKEN = os.environ.get("PREVIEW_API_TOKEN", "") or ""
 API_BASE_URL = f"http://{SERVER_HOST}:{SERVER_PORT}"
 
 
-def create_zip_from_path(source_path):
+# 默认打包时跳过的无关目录与系统垃圾文件，避免触发 100MB / 10000 文件数上限
+IGNORED_DIR_NAMES = {
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+}
+IGNORED_FILE_NAMES = {".DS_Store", "Thumbs.db"}
+
+
+def create_zip_from_path(source_path, include_ignored=False):
     """将本地路径打成 ZIP 二进制字节流"""
     source_path = os.path.abspath(source_path)
     if not os.path.exists(source_path):
@@ -32,9 +47,15 @@ def create_zip_from_path(source_path):
         if os.path.isfile(source_path):
             z.write(source_path, os.path.basename(source_path))
         else:
-            for root, _, files in os.walk(source_path):
+            for root, dirs, files in os.walk(source_path):
+                if not include_ignored:
+                    dirs[:] = [d for d in dirs if d not in IGNORED_DIR_NAMES]
                 for f in files:
+                    if not include_ignored and f in IGNORED_FILE_NAMES:
+                        continue
                     full_file = os.path.join(root, f)
+                    if os.path.islink(full_file):
+                        continue
                     rel_path = os.path.relpath(full_file, source_path)
                     z.write(full_file, rel_path)
 
@@ -125,13 +146,17 @@ TOOLS = [
     },
     {
         "name": "upload_image",
-        "description": "将本机生成的 AI 概念图/原型设计图上传至局域网 88 服务器，生成移动端可随时全屏手势阅览的直达链接。",
+        "description": "将本机生成的 AI 概念图/原型设计图上传至局域网 88 服务器，生成移动端可随时全屏手势阅览的直达链接。迭代重画同一张图时可传同一个 project（稳定 slug），主链接覆盖为最新图，旧版自动转存到 /sites/<slug>/versions/<版本号>/。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "image_path": {
                     "type": "string",
                     "description": "本地图片的绝对路径，例如: D:\\images\\concept.png"
+                },
+                "project": {
+                    "type": "string",
+                    "description": "稳定项目 slug，可选。重画同一张图时复用同一个值，主链接不变，旧版自动转存快照。只允许小写字母、数字和短横线，长度 1 到 64。"
                 },
                 "project_name": {
                     "type": "string",
@@ -147,7 +172,7 @@ TOOLS = [
     },
     {
         "name": "list_projects",
-        "description": "查询局域网 88 服务器上最近已部署的所有静态原型与效果图列表。",
+        "description": "查询局域网 88 服务器上最近已部署的所有静态原型与效果图列表（含稳定 project slug 与版本号，便于迭代复用）。",
         "inputSchema": {
             "type": "object",
             "properties": {}
@@ -187,6 +212,8 @@ def handle_tool_call(name, args):
             f"总览控制台地址：{portal_url}\n\n"
             f"（只要手机处于局域网 Wi-Fi 下，点击上方链接即可在手机上秒开体验该原型）"
         )
+        if res.get("project"):
+            reply_text += "\nproject：%s" % res.get("project")
         if res.get("version") is not None:
             reply_text += "\n版本：%s\n快照：%s" % (res.get("version"), res.get("snapshot_count", 0))
         return {"content": [{"type": "text", "text": reply_text}], "url": full_preview_url}
@@ -195,6 +222,9 @@ def handle_tool_call(name, args):
         image_path = args.get("image_path")
         project_name = args.get("project_name")
         description = args.get("description")
+        project = args.get("project", None)
+        if project is not None and not isinstance(project, str):
+            return {"error": "project 必须是字符串"}
 
         if not os.path.exists(image_path):
             return {"error": f"找不到本地图片: {image_path}"}
@@ -203,7 +233,10 @@ def handle_tool_call(name, args):
             img_bytes = f.read()
 
         filename = os.path.basename(image_path)
-        res = send_deploy_request(img_bytes, project_name, description, project_type="image", entry_file=filename)
+        res = send_deploy_request(
+            img_bytes, project_name, description,
+            project_type="image", entry_file=filename, project=project,
+        )
 
         full_preview_url = f"{API_BASE_URL}{res['url']}"
         reply_text = (
@@ -212,6 +245,10 @@ def handle_tool_call(name, args):
             f"手机端直达链接：{full_preview_url}\n"
             f"总览控制台地址：{API_BASE_URL}/"
         )
+        if res.get("project"):
+            reply_text += "\nproject：%s" % res.get("project")
+        if res.get("version") is not None:
+            reply_text += "\n版本：%s\n快照：%s" % (res.get("version"), res.get("snapshot_count", 0))
         return {"content": [{"type": "text", "text": reply_text}], "url": full_preview_url}
 
     elif name == "list_projects":
@@ -220,12 +257,20 @@ def handle_tool_call(name, args):
             return {"content": [{"type": "text", "text": "服务器上当前暂无已部署项目。"}]}
 
         lines = ["局域网 88 服务器近期项目列表：\n"]
-        for p in projects[:10]:
+        for p in projects[:20]:
             p_url = f"{API_BASE_URL}{p['url']}"
-            version_note = ""
-            if p.get("project") and p.get("version") is not None:
-                version_note = " v%s" % p.get("version")
-            lines.append(f"- 【{p.get('name', '未命名')}】{version_note} ({p.get('created_at', '')})")
+            slot_note = ""
+            if p.get("project"):
+                snap_count = p.get("snapshot_count")
+                if snap_count is None:
+                    snap_count = len(p.get("snapshots") or [])
+                slot_note = " [project=%s, v%s, 快照 %s]" % (
+                    p.get("project"),
+                    p.get("version") or 1,
+                    snap_count,
+                )
+            ts = p.get("updated_at") or p.get("created_at") or ""
+            lines.append(f"- 【{p.get('name', '未命名')}】{slot_note} ({ts})")
             lines.append(f"  说明: {p.get('description', '无')}")
             lines.append(f"  直达链接: {p_url}\n")
         return {"content": [{"type": "text", "text": "\n".join(lines)}]}

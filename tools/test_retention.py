@@ -769,6 +769,84 @@ class ProjectSlotCase(unittest.TestCase):
             self.assertEqual(f.read(), "<html>one</html>")
         slotted = [p for p in self.receiver.load_projects() if p.get("project") == "mcp-cook"]
         self.assertEqual(len(slotted), 1)
+        self.assertIn("project: mcp-cook", text2)
+
+        # list_projects 应输出稳定 project slug 与快照数，方便跨轮次复用
+        st_list, rpc_list = self._call(
+            "POST",
+            "/mcp",
+            data=json.dumps({
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {"name": "list_projects", "arguments": {}},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+        )
+        self.assertEqual(st_list, 200, rpc_list)
+        list_text = rpc_list["result"]["content"][0]["text"]
+        self.assertIn("project=mcp-cook", list_text)
+        self.assertIn("v2", list_text)
+
+    def test_mcp_upload_image_supports_project_slug(self):
+        self._start()
+        png_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X89QAAAAASUVORK5CYII="
+        for idx, desc in ((1, "第一版海报"), (2, "第二版重画")):
+            status, rpc = self._call(
+                "POST",
+                "/mcp",
+                data=json.dumps({
+                    "jsonrpc": "2.0",
+                    "id": 20 + idx,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "upload_image",
+                        "arguments": {
+                            "project": "hero-poster",
+                            "project_name": "主视觉海报",
+                            "description": desc,
+                            "filename": "poster.png",
+                            "image_base64": png_1x1,
+                        },
+                    },
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            self.assertEqual(status, 200, rpc)
+            result = rpc["result"]
+            self.assertFalse(result.get("isError"), rpc)
+            text = result["content"][0]["text"]
+            self.assertIn("/sites/hero-poster/poster.png", text)
+            self.assertIn("project: hero-poster", text)
+            self.assertIn("版本: %d" % idx, text)
+        slotted = [p for p in self.receiver.load_projects() if p.get("project") == "hero-poster"]
+        self.assertEqual(len(slotted), 1)
+        self.assertEqual(slotted[0]["version"], 2)
+        self.assertEqual(slotted[0]["snapshot_count"], 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.receiver.SITES_DIR, "hero-poster", "versions", "1", "poster.png")))
+
+    def test_keep_snapshots_env_override_zero(self):
+        old_val = os.environ.get("KEEP_SNAPSHOTS")
+        try:
+            os.environ["KEEP_SNAPSHOTS"] = "0"
+            self.receiver = _load_receiver(self.tmp)
+            self.assertEqual(self.receiver.KEEP_SNAPSHOTS, 0)
+            self._start()
+            for i in (1, 2, 3):
+                status, body = self._deploy("覆盖版%d" % i, {"index.html": "<html>v%d</html>" % i}, project="no-snaps")
+                self.assertEqual(status, 200, body)
+                self.assertEqual(body["version"], i)
+                self.assertEqual(body["snapshot_count"], 0)
+                self.assertEqual(body["snapshots"], [])
+            root = os.path.join(self.receiver.SITES_DIR, "no-snaps")
+            with open(os.path.join(root, "index.html"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "<html>v3</html>")
+            self.assertFalse(os.path.isdir(os.path.join(root, "versions")))
+        finally:
+            if old_val is None:
+                os.environ.pop("KEEP_SNAPSHOTS", None)
+            else:
+                os.environ["KEEP_SNAPSHOTS"] = old_val
 
 
 if __name__ == "__main__":

@@ -30,10 +30,6 @@ CLEANUP_LOG = os.path.join(META_DIR, "cleanup.log")
 STAGING_DIR = os.path.join(DATA_DIR, "staging")
 API_TOKEN = os.environ.get("API_TOKEN", "") or ""
 PORT = int(os.environ.get("PORT", "8089"))
-# 同一归一化标题最多保留的版本数。部署写入时顺带清理，不另起常驻任务。
-KEEP_PER_TITLE = 3
-# 稳定 project 的历史快照份数。当前版在站点根，不计入这 3 份。
-KEEP_SNAPSHOTS = 3
 PROJECT_SLUG_MAX = 64
 VERSIONS_DIRNAME = "versions"
 _PROJECT_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
@@ -58,6 +54,26 @@ def _env_positive_int(name, default):
     if value <= 0:
         return default
     return value
+
+
+def _env_nonneg_int(name, default):
+    """读取非负整数环境变量。未设置、空串或非法值时用 default。"""
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        value = int(str(raw).strip(), 10)
+    except ValueError:
+        return default
+    if value < 0:
+        return default
+    return value
+
+
+# 同一归一化标题最多保留的版本数。部署写入时顺带清理，不另起常驻任务。
+KEEP_PER_TITLE = _env_positive_int("KEEP_PER_TITLE", 3)
+# 稳定 project 的历史快照份数。当前版在站点根，不计入这几份；0 表示只保留当前版。
+KEEP_SNAPSHOTS = _env_nonneg_int("KEEP_SNAPSHOTS", 3)
 
 
 # 解压防护。HTTP Content-Length 只约束压缩后的请求体，压缩比没有上限，
@@ -497,6 +513,12 @@ def _stage_history(staging, live, slug, previous):
             "name": item.get("name") or "",
             "url": _snapshot_url(slug, ver, entry),
         }
+    if KEEP_SNAPSHOTS <= 0:
+        disk_versions = _disk_snapshot_versions(live) if os.path.isdir(live) and not os.path.islink(live) else []
+        all_versions = set(disk_versions)
+        if _live_has_payload(live):
+            all_versions.add(prev_version)
+        return [], sorted(all_versions)
     created = False
     if _live_has_payload(live):
         dest = os.path.join(staging, VERSIONS_DIRNAME, str(prev_version))
@@ -1329,7 +1351,7 @@ def decode_image_base64(value):
             raise ValueError("image_base64 非法")
 
 
-def success_text(kind, project_name, file_url, host, version=None, snapshot_count=None):
+def success_text(kind, project_name, file_url, host, version=None, snapshot_count=None, project=None):
     title = "上传成功" if kind == "image" else "部署成功"
     preview = abs_url(file_url, host)
     board = abs_url("/", host)
@@ -1339,6 +1361,8 @@ def success_text(kind, project_name, file_url, host, version=None, snapshot_coun
         "手机直达: %s" % preview,
         "看板: %s" % board,
     ]
+    if project:
+        lines.append("project: %s" % project)
     if version is not None:
         lines.append("版本: %s" % version)
         lines.append("快照: %s" % (0 if snapshot_count is None else snapshot_count))
@@ -1432,10 +1456,18 @@ MCP_TOOLS = [
             "-H \"X-Project-Type: image\" -H \"X-Entry-File: poster.png\" "
             "--data-binary @poster.png。"
             "本工具硬上限：解码后 20MB（20971520 字节）。超过会被拒绝，并提示改走 HTTP。"
+            "迭代重画同一张图时可传同一个 project（稳定 slug），主链接覆盖为最新图，上一版自动转存到 /sites/<slug>/versions/<版本号>/。"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "project": {
+                    "type": "string",
+                    "description": (
+                        "稳定项目 slug，可选。重画同一张图时复用同一个值，主链接不变，旧版自动转存快照。"
+                        "只允许小写字母、数字和短横线，长度 1 到 64，不能以短横线开头或结尾。"
+                    ),
+                },
                 "project_name": {"type": "string", "description": "图片标题"},
                 "description": {"type": "string", "description": "图片描述"},
                 "filename": {"type": "string", "description": "文件名，扩展名须为 png/jpg/jpeg/gif/webp/svg"},
@@ -1454,7 +1486,7 @@ MCP_TOOLS = [
     {
         "name": "list_projects",
         "description": (
-            "列出最近已部署的静态原型与图片，最多 20 条，每条含手机可打开的绝对链接。"
+            "列出最近已部署的静态原型与图片，最多 20 条，每条含手机可打开的绝对链接，以及稳定 project slug 与版本号（便于迭代复用）。"
             "本工具不上传内容。"
             "需要上传时按体积分流：小于 20KB 的单个 HTML，或小于 200KB 的纯文本，"
             "用 deploy_static_project；解码后小于 3MB 的单张图片用 upload_image；"
@@ -1571,7 +1603,13 @@ def mcp_deploy_static_project(args, host):
         except ValueError as e:
             raise ToolError(str(e))
         text = success_text(
-            "html", project_name, record["url"], host, record.get("version"), record.get("snapshot_count")
+            "html",
+            project_name,
+            record["url"],
+            host,
+            record.get("version"),
+            record.get("snapshot_count"),
+            project=slug,
         )
         return text, record
 
@@ -1621,6 +1659,35 @@ def mcp_upload_image(args, host):
     if not img_bytes:
         raise ToolError("图片内容为空")
 
+    slug = _optional_project_argument(args)
+    if slug:
+        def populate(dest, img_name=img_name, img_bytes=img_bytes):
+            img_path = os.path.join(dest, img_name)
+            if not is_within_dir(img_path, dest):
+                raise ToolError("非法文件名")
+            with open(img_path, "wb") as f:
+                f.write(img_bytes)
+
+        def describe(dest, img_name=img_name):
+            return _image_fields(dest, args["project_name"], args["description"], img_name)
+
+        try:
+            record = publish_project(slug, populate, describe)
+        except ToolError:
+            raise
+        except ValueError as e:
+            raise ToolError(str(e))
+        text = success_text(
+            "image",
+            args["project_name"],
+            record["url"],
+            host,
+            record.get("version"),
+            record.get("snapshot_count"),
+            project=slug,
+        )
+        return text, record
+
     project_id = new_project_id()
     project_dir = os.path.join(SITES_DIR, project_id)
     try:
@@ -1653,8 +1720,15 @@ def mcp_list_projects(host):
         name = p.get("name", "未命名")
         created = p.get("updated_at") or p.get("created_at") or ""
         url = abs_url(p.get("url", "/"), host)
-        if p.get("project"):
-            lines.append("- %s (v%s, %s) %s" % (name, p.get("version") or 1, created, url))
+        slug = p.get("project")
+        if slug:
+            snap_count = p.get("snapshot_count")
+            if snap_count is None:
+                snap_count = len(p.get("snapshots") or [])
+            lines.append(
+                "- %s [project=%s, v%s, 快照 %s, %s] %s"
+                % (name, slug, p.get("version") or 1, snap_count, created, url)
+            )
         else:
             lines.append("- %s (%s) %s" % (name, created, url))
     return "\n".join(lines)
@@ -2144,11 +2218,14 @@ if __name__ == "__main__":
     httpd = ThreadingHTTPServer(server_address, DeployHandler)
     print(
         "[static-deploy] 监听 0.0.0.0:%s 数据目录=%s 鉴权=%s "
+        "保留策略 title=%s snapshots=%s "
         "解压上限 total=%s single=%s files=%s"
         % (
             PORT,
             DATA_DIR,
             "on" if API_TOKEN else "off",
+            KEEP_PER_TITLE,
+            KEEP_SNAPSHOTS,
             ZIP_MAX_TOTAL_BYTES,
             ZIP_MAX_SINGLE_BYTES,
             ZIP_MAX_FILE_COUNT,
