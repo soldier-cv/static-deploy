@@ -11,23 +11,25 @@
 ```
 static-deploy/
 ├── server/                    # 服务端组件（部署至 88 服务器 100.64.0.88）
-│   ├── portal.html            # 移动端优先的总览看板（符合 taste-skill 规范，零 Emoji，零破折号）
+│   ├── portal.html            # 移动端优先的总览看板（零 Emoji，零破折号）
 │   ├── receiver.py            # 纯 Python 标准库接收、解包与远程 MCP 端点（零外部依赖）
 │   ├── nginx.conf             # Nginx 静态直发、文档托管与反向代理配置
 │   ├── docker-compose.yml     # 遵循 88 服务器规范（含日志限制、资源配额）
-│   ├── .env.example           # 环境变量模板
-│   ├── .env                   # 默认环境变量
+│   ├── .env.example           # 环境变量模板（部署时在宿主复制为 server/.env）
 │   └── OPERATIONS.md          # 88 服务器标准运维手册
-├── client-mcp/                # 本机 stdio MCP（可选，用于传本地路径）
+├── client-mcp/                # 本机 stdio MCP 与单文件 CLI（可选，用于传本地路径）
 │   ├── mcp_server.py          # 标准 MCP Server（Stdio 协议，纯 Python 标准库）
-│   ├── deploy_cli.py          # 本地命令行快速部署工具
+│   ├── deploy_cli.py          # 单文件独立命令行部署工具
 │   ├── mcp_config_example.json# Cursor / Claude / Antigravity 配置示例
 │   └── README.md              # 客户端接入详细文档
+├── skills-client/             # 技能注册表客户端（/.well-known/skillctl.py）
 ├── mcp/                       # static-deploy MCP 接入指引（由本服务 /setup 托管）
 ├── scripts/
 │   └── deploy_to_88.ps1       # SSH 到 88 后 git pull 并拉起容器
 ├── tools/
-│   └── selftest_mcp.py        # MCP 端点验收 harness
+│   ├── selftest_mcp.py        # MCP 端点验收 harness
+│   ├── test_retention.py      # 版本保留与稳定 project 槽位测试
+│   └── verify/                # 独立验收脚本集
 └── README.md
 ```
 
@@ -106,14 +108,15 @@ Agent 完成开发后将自动调用 `deploy_static_project` 工具，并在聊�
 
 | 方法 | 路径 | 行为 |
 |---|---|---|
-| POST | `/api/deploy` | 不传 `X-Project` 时写入新 id。同一归一化标题只保留最新 3 版，更旧的目录和 meta 条目在本次请求里删除。响应含 `removed_old`（被删 id 列表，没有则为 `[]`）。有删除时向 `meta/cleanup.log` 追加一行 JSON，字段为 `ts`、`removed_ids`、`kept_ids`。传了 `X-Project`（稳定 slug）时 id 固定，主链接覆盖为最新内容，上一版转入 `/sites/<slug>/versions/<n>/`，每个 project 只留最近 3 版快照。响应另有 `version` 和 `snapshot_count`。非法 slug 返回 400 |
+| POST | `/api/deploy` | 不传 `X-Project` 时写入新 id。同一归一化标题只保留最新 `KEEP_PER_TITLE` 版（默认 3），更旧的目录和 meta 条目在本次请求里删除。响应含 `removed_old`（被删 id 列表，没有则为 `[]`）。有删除时向 `meta/cleanup.log` 追加一行 JSON，字段为 `ts`、`removed_ids`、`kept_ids`。传了 `X-Project`（稳定 slug）时 id 固定，主链接覆盖为最新内容，上一版转入 `/sites/<slug>/versions/<n>/`，每个 project 只留最近 `KEEP_SNAPSHOTS` 版快照（默认 3，可设为 0 仅留当前版）。响应另有 `version` 和 `snapshot_count`。非法 slug 返回 400 |
 | GET | `/api/projects` | 项目列表。每条增加 `size_bytes`（该 id 目录内普通文件大小之和，不含符号链接） |
 | DELETE | `/api/projects/<id>` | 仅当该 id 已在 meta 中时删除记录和目录。不存在的 id、以及未登记的命名目录，返回 404，目录保持不动 |
 | GET | `/api/orphans` | 扫描 `/data/sites/`（容器内）下存在但 meta 没有的目录，返回 `[{name, size_bytes, mtime}]`。只报告，不删除 |
 | GET | `/api/health` | 原有 `status`、`timestamp` 之外增加 `meta_disk_consistent`（meta 中每个 id 都有目录，且孤儿数为 0）和 `orphan_count` |
+| POST | `/api/skills-refresh` | 写入技能镜像刷新标记，由宿主机 systemd path 单元异步触发拉取与同步 |
 
 标题归一化规则：NFKC（全角字母数字折成半角），去掉全部空白（普通空格、全角空格、换行、制表），再做 Unicode casefold。标点和汉字保留。因此 `活动页`、`活动 页`、`活　动页` 是同一组，`活动页` 与 `活动页 2` 不是同一组。带 `project` 字段的记录不参与这组清理。
 
-迭代同一原型必须复用同一个 project slug。主链接是最新内容，`/versions/` 留最近 3 版快照。只有真正不同的方案才起新标题或不传 project。
+迭代同一原型或重画同一张图时必须复用同一个 project slug。主链接永远是最新内容，`/versions/` 留最近 `KEEP_SNAPSHOTS` 版快照（默认 3）。看板支持在预览弹窗内直接切换当前版与历史快照对比，也支持点击卡片上的 slug 一键复制。只有真正不同的方案才起新标题或不传 project。
 
-看板 `portal.html`：每张卡片有删除按钮，确认后调用 DELETE，成功后从列表移除该卡。页头「存储用量」是各项目 `size_bytes` 之和。图标为 SVG。
+看板 `portal.html`：支持按名称、描述、project slug 搜索，单卡删除与批量多选删除，内置 ISO/IEC 18004 标准离线二维码，页头「存储用量」为各项目 `size_bytes` 之和。图标一律 SVG。

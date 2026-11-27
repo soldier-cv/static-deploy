@@ -56,4 +56,11 @@ MCP 内容上限 20MB（`MAX_CONTENT_BYTES`），保持不变。
 *   解压后单文件 `ZIP_MAX_SINGLE_BYTES`，默认 256MB
 *   解压文件数与显式目录数 `ZIP_MAX_FILE_COUNT`，默认各 10000
 
-环境变量只在 api 进程启动时读取。修改后执行 `docker compose -f server/docker-compose.yml --env-file server/.env restart api`。超限会删除该项目的半成品目录，并在 JSON 里给出上限值和建议做法。
+环境变量只在 api 进程启动时读取。修改后执行 `docker compose -f server/docker-compose.yml --env-file server/.env up -d`。超限会删除该项目的半成品目录，并在 JSON 里给出上限值和建议做法。
+
+## 6. 版本保留策略配置
+
+可通过 `server/.env` 中的两个环境变量调整每个项目的保留数量（未设置或非法值回落默认 3）：
+
+*   `KEEP_PER_TITLE`（正整数，默认 `3`）：未传 `project` 时，同一归一化标题保留的最新版本数。
+*   `KEEP_SNAPSHOTS`（非负整数，默认 `3`）：传入稳定 `project` slug 时，`/sites/<slug>/versions/` 下保留的历史快照数；设为 `0` 表示只保留当前版，不生成历史快照。

@@ -16,14 +16,14 @@ http://100.64.0.88:8088/.well-known/skills/index.json
 
 ## 1. 下载
 
-其它机器只拷这一个文件：
+其它机器只拷这一个文件（已通过 nginx 托管在 `/.well-known/skillctl.py`）：
 
 ```bash
-curl -fsSL -o /tmp/skillctl.py http://100.64.0.88:8088/client/skillctl.py
+curl -fsSL -o /tmp/skillctl.py http://100.64.0.88:8088/.well-known/skillctl.py
 chmod +x /tmp/skillctl.py
 ```
 
-这个 URL 要等 `skillctl.py` 被放进 `/client/` 之后才能用。当前 nginx 的 `/client/` 映射的是仓库 `client-mcp/`，本任务不改部署。在这台机器上直接用仓库绝对路径：
+在 88 服务器本机也可以直接运行仓库脚本：
 
 ```bash
 python3 /opt/code/static-deploy/skills-client/skillctl.py --help

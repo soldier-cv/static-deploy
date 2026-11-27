@@ -1,4 +1,4 @@
-# static-deploy — 接入指引
+# static-deploy 接入指引
 
 > **只需要这一个链接：`http://100.64.0.88:8088/setup`**
 > MCP 配置、Agent 提示词、命令行直传、大文件处理、排障，全部在本页。
@@ -11,7 +11,7 @@
 
 ## 第一步：先按内容大小选路线（重要）
 
-MCP 工具的参数是走对话内容的——**你塞进 MCP 的每一个字节都会变成 token 消耗**。
+MCP 工具的参数走对话内容，**你塞进 MCP 的每一个字节都会变成 token 消耗**。
 所以规模一上去就该换通道，不要硬塞。
 
 | 内容情况 | 走哪条 | 说明 |
@@ -61,8 +61,8 @@ MCP 工具的参数是走对话内容的——**你塞进 MCP 的每一个字节
 | 工具 | 参数 | 说明 |
 |---|---|---|
 | `deploy_static_project` | `project_name`、`description`、`files`（`{相对路径: 文本内容}`）或 `html`（单文件简写）、`entry_file`（可选，默认 `index.html`）、`project`（可选，稳定 slug） | 部署原型，返回手机直达链接。迭代同一原型必须复用 `project` |
-| `upload_image` | `project_name`、`description`、`filename`（如 `poster.png`）、`image_base64`（可带 `data:image/png;base64,` 前缀） | 上传图片，返回手机直达链接 |
-| `list_projects` | 无 | 列出最近已部署的项目 |
+| `upload_image` | `project_name`、`description`、`filename`（如 `poster.png`）、`image_base64`（可带 `data:image/png;base64,` 前缀）、`project`（可选，稳定 slug） | 上传图片，返回手机直达链接。重画同一张图可复用 `project` |
+| `list_projects` | 无 | 列出最近已部署的项目（含稳定 `project` slug 与版本号，便于迭代复用） |
 
 ### 让 agent 知道「什么时候该用」
 
@@ -108,8 +108,7 @@ HTTP 直传加一个头：`X-Project: what-cooks`。
 
 快照例子：`http://100.64.0.88:8088/sites/what-cooks/versions/2/index.html`。
 
-更完整的版本（含排障）可以读：`http://100.64.0.88:8088/.well-known/skills/static-deploy-mcp/SKILL.md`
-—— 如果你的 agent 支持「技能包」机制，把 SKILL.md 及其 `references/` 下三个文件一起放进它的技能目录即可。
+更完整的版本（含排障）可以读：`http://100.64.0.88:8088/.well-known/skills/static-deploy-mcp/SKILL.md`。如果你的 agent 支持「技能包」机制，把 SKILL.md 及其 `references/` 下三个文件一起放进它的技能目录即可。
 
 ---
 
@@ -150,7 +149,7 @@ Body:            zip 包原始字节 / 图片原始字节
 
 ### 各平台命令
 
-**Windows（PowerShell）** — zip 包上传：
+**Windows（PowerShell）**，zip 包上传：
 
 ```powershell
 $d="D:\project\demo"; $z="$env:TEMP\demo.zip"
@@ -161,7 +160,7 @@ curl.exe -X POST "http://100.64.0.88:8088/api/deploy" `
   --data-binary "@$z"
 ```
 
-**Windows（PowerShell）** — 单张图片上传：
+**Windows（PowerShell）**，单张图片上传：
 
 ```powershell
 curl.exe -X POST "http://100.64.0.88:8088/api/deploy" `
@@ -205,7 +204,7 @@ print(json.load(urllib.request.urlopen(req, timeout=300))["abs_url"])
 
 ### 可选：本地 MCP / CLI（能读本机磁盘，适合整目录与大图）
 
-如果你的 agent 跑在能访问本机文件的机器上，用这个可以「一句话发整个目录」，内容不进上下文：
+如果你的 agent 跑在能访问本机文件的机器上，用单文件独立版 CLI 可以「一句话发整个目录」（默认自动跳过 `.git`、`node_modules`、`__pycache__` 等目录），内容不进上下文：
 
 ```powershell
 curl.exe -o "$env:USERPROFILE\.static-deploy-cli.py" http://100.64.0.88:8088/client/deploy_cli.py
@@ -241,7 +240,7 @@ curl.exe -o "$env:USERPROFILE\.static-deploy-mcp.py" http://100.64.0.88:8088/cli
 超过或接近上限时的处理顺序：
 
 1. **先压缩**：图片转 WebP（通常省 60~80%），HTML 去掉无用资源，字体只留用到的子集。
-2. **剔除不需要的文件**：`node_modules`、`.git`、`*.psd`、原始设计稿、超清原图——这些不用发。
+2. **剔除不需要的文件**：`node_modules`、`.git`、`*.psd`、原始设计稿、超清原图，这些不用发。
 3. **拆分**：把项目拆成多个子项目分别发布（比如 `demo-首页`、`demo-详情`），互相用绝对链接跳转。
 4. **视频/超大资源不要走这个服务**：它面向原型预览，不是文件分发。大文件请用别的通道传，原型里引用绝对地址。
 
@@ -291,7 +290,7 @@ curl -s http://100.64.0.88:8088/api/health
 因为没传 `project`。服务端只能按标题认「同一份原型」。标题一变，就变成另一个新站点。迭代时固定传同一个 slug，例如 `X-Project: what-cooks`。主链接保持为 `/sites/what-cooks/`，旧内容在 `/sites/what-cooks/versions/<版本号>/`，只留最近 3 版。
 
 **Q: 能删除已发布的项目吗？**
-当前不开放删除 API，避免误删。需要清理请到总览看板 `http://100.64.0.88:8088/` 操作，或联系维护者。
+可以在总览看板 `http://100.64.0.88:8088/` 点击单张卡片的删除按钮，或点击「多选」批量删除；也可以直接调用 `DELETE http://100.64.0.88:8088/api/projects/<project_id>`（仅允许删除已登记在元数据中的项目，未登记目录返回 404）。
 
 **Q: 能公网访问吗？**
 不能，也不应该。本服务免鉴权，只在内网/虚拟内网可达。不要把它反代到公网。
