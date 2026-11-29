@@ -1,7 +1,7 @@
 # Woodpecker CI - static-deploy 原型分发服务（Woodpecker v3）
 # 触发策略（仅 tag + manual，日常 push 不触发）
 # 形态：nginx + python 双容器，server/ 为 bind mount（改代码 restart 即生效，无需重建镜像）
-# 链路：同步代码到宿主 -> compose restart -> 健康验证 -> 18 项 MCP 自测
+# 链路：同步代码到宿主 -> compose up -d --force-recreate -> 健康验证 -> 18 项 MCP 自测
 when:
   - event: tag
     ref: refs/tags/v*
@@ -26,8 +26,8 @@ steps:
       # 同步代码（server/ 是 bind mount，restart 即生效）
       - cp -rf server tools client-mcp mcp /opt/code/static-deploy/ || true
       - cd /opt/code/static-deploy
-      # restart 重读 bind mount 的代码（env 未变；改 env 需手动 up -d）
-      - docker compose -f server/docker-compose.yml --env-file server/.env restart
+      # 用本 tag 的 compose 强制重建，让 CPU/内存限制与日志滚动生效（保留宿主 server/.env）
+      - docker compose -f server/docker-compose.yml --env-file server/.env up -d --force-recreate --remove-orphans
       - docker compose -f server/docker-compose.yml --env-file server/.env ps
       # selftest 脚本送进 api 容器（稍后在其网络命名空间内跑，天然可达 web）
       - docker cp tools/selftest_mcp.py static-deploy-api:/tmp/selftest_mcp.py

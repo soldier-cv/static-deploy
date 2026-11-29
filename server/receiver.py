@@ -2156,7 +2156,7 @@ class DeployHandler(http.server.BaseHTTPRequestHandler):
             return {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "static-deploy", "version": "1.0.0"},
+                "serverInfo": {"name": "static-deploy", "version": "1.0.1"},
                 "instructions": MCP_INSTRUCTIONS,
             }
 
