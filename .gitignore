@@ -23,3 +23,6 @@ Thumbs.db
 *.log
 server/nginx.conf.bak
 server/.env
+server/skill-source/*
+!server/skill-source/README.md
+.local-run/

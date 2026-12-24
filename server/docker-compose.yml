@@ -21,7 +21,9 @@ services:
       # 容器内必须能解析到同一个绝对路径，否则 nginx 读不到文件（404）。
       # 挂仓库根而不是 skills/resource-mgr：git 操作（rebase/checkout）会删掉并重建
       # 这个目录，绑定到子目录的 mount 会指向已删除的 inode，表现为容器里目录为空。
-      - /opt/code/resource-mgr:/opt/code/resource-mgr:ro
+      # 作者服务器专用：把 resource-mgr 技能真源挂进容器。默认仍为作者服务器的 /opt/code/resource-mgr（保持原有部署不变）。
+      # 外部用户复制 server/.env.example 后会得到 SKILL_SOURCE_DIR=./skill-source（仓库内空目录），无需该路径也能直接启动。
+      - ${SKILL_SOURCE_DIR:-/opt/code/resource-mgr}:/opt/code/resource-mgr:ro
     depends_on:
       - api
     logging:
