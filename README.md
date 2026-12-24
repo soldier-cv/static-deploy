@@ -1,5 +1,7 @@
 # static-deploy
 
+简体中文 | [English](README_EN.md)
+
 局域网静态原型与生图展示平台：AI Agent 通过远程 MCP 或 HTTP API 一键推送网页原型与设计图，手机扫码即可在总览看板直达预览。
 
 ![License](https://img.shields.io/github/license/soldier-cv/static-deploy)
@@ -38,6 +40,7 @@
 ### 前置条件
 
 - 已安装 Docker 与 Docker Compose 的 Linux / macOS / Windows 主机（与手机处于同一局域网或内网 VPN）
+- 没有 Docker 时，可用本机 Python 3 + Nginx 运行，见 [docs/local-run.md](docs/local-run.md)
 
 ### 1. 克隆并准备配置
 
@@ -49,7 +52,7 @@ cp server/.env.example server/.env
 
 按需编辑 `server/.env`，确认 `PORT`（默认 `8088`）与持久化目录 `DATA_DIR`（默认 `/data/static-deploy`，如无 `/data` 写入权限可改为本机任意可写目录，例如 `./data`）。
 
-> **重要提示（外部用户必看）**：`server/docker-compose.yml` 中包含一条作者环境专属的可选挂载 `- /opt/code/resource-mgr:/opt/code/resource-mgr:ro`。外部部署前请先在 `server/docker-compose.yml` 中**注释或移除该行**（或替换为你自己的目录），否则宿主机不存在该路径时可能启动失败。
+复制出来的 `server/.env` 可直接使用，无需修改。其中 `SKILL_SOURCE_DIR=./skill-source` 指向仓库内的空目录，仅作者服务器需要改成自己的技能真源目录，外部用户保持默认即可，不必再手动编辑 `docker-compose.yml`。
 
 ### 2. 启动服务
 
@@ -81,6 +84,18 @@ docker compose -f server/docker-compose.yml --env-file server/.env up -d
 ```
 
 如需直接传递本机文件路径（`source_path` / `image_path`），可使用本机 stdio 模式，详见 [client-mcp/README.md](client-mcp/README.md)。
+
+其他客户端的远程 MCP 接入方式：
+
+```bash
+# Claude Code
+claude mcp add --transport http static-deploy http://<your-host>:8088/mcp
+
+# Codex
+codex mcp add static-deploy --url http://<your-host>:8088/mcp
+```
+
+> 本机 stdio 客户端与命令行工具 `client-mcp/deploy_cli.py` 默认连接作者服务器地址，外部用户请设置 `PREVIEW_SERVER_HOST=<your-host>` 或加 `--host <your-host>`。
 
 ---
 
@@ -128,7 +143,8 @@ docker compose -f server/docker-compose.yml --env-file server/.env up -d
 ## 已知限制
 
 - **⚠️ 安全边界（默认免鉴权，严禁暴露公网）**：`API_TOKEN` 默认为空，写入与删除接口均不鉴权，且 `/api/projects` 与 `/mcp` 始终免鉴权。**本服务仅限局域网或内网 VPN 环境使用，请勿直接反代或端口映射到公网。**
-- **Compose 存在一条可选本机挂载**：`server/docker-compose.yml` 中的 `/opt/code/resource-mgr` 挂载用于作者自定义技能镜像，外部用户部署前需先移除。
+- **返回链接使用请求中的主机名**：`abs_url` 取自请求的 `Host`。如果 Agent 通过 `http://127.0.0.1:8088` 调用，返回的链接也是 `127.0.0.1`，手机打不开；请用服务器的局域网 IP 访问。
+- **客户端默认地址是作者服务器**：`client-mcp` 默认连接作者主机，外部用户需设置 `PREVIEW_SERVER_HOST` 或传 `--host`。
 - **上传体积限制**：HTTP 部署请求体上限 100MB，远程 MCP 内容上限 20MB。
 - **无数据库与并发锁隔离**：元数据基于单机 JSON 文件与目录扫描，适合个人或轻量内网场景，不适合高并发多节点部署。
 
@@ -138,6 +154,8 @@ docker compose -f server/docker-compose.yml --env-file server/.env up -d
 
 - [docs/api.md](docs/api.md)：管理接口说明、标题归一化规则与版本保留策略
 - [server/OPERATIONS.md](server/OPERATIONS.md)：服务端运维手册与解压限制说明
+- [docs/local-run.md](docs/local-run.md)：不用 Docker，用 Python 3 + Nginx 在本机运行
+- [README_EN.md](README_EN.md)：English README
 - [client-mcp/README.md](client-mcp/README.md)：本机 stdio MCP 与命令行部署工具
 - [skills-client/README.md](skills-client/README.md)：技能注册表客户端说明
 - [mcp/README.md](mcp/README.md)：MCP 接入文档源目录
