@@ -1,7 +1,7 @@
 services:
   # 1. 静态分发与网关（Nginx Alpine）
   web:
-    image: nginx:1.31.8-alpine
+    image: nginx:1.31.11-alpine
     container_name: static-deploy-web
     restart: unless-stopped
     ports:
@@ -42,7 +42,7 @@ services:
 
   # 2. 部署接收与解压服务（Python 3 Alpine，0 外部依赖）
   api:
-    image: python:3.12-alpine
+    image: python:3.15-alpine
     container_name: static-deploy-api
     restart: unless-stopped
     command: python3 -u /app/receiver.py
